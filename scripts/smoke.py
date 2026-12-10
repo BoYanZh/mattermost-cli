@@ -75,7 +75,8 @@ def main():
                 payload = json.loads(result.stdout)
                 assert payload['ok'] is ok
                 assert 'synthetic-smoke-token' not in result.stdout
-                print(f"PASS: mm {' '.join(command[:2])}")
+                # Log the command, not Unicode/private arguments; legacy consoles remain safe.
+                print(f"PASS: mm {command[0]}")
                 return payload.get('data', payload.get('error'))
 
             assert run('status')['authenticated'] is True
