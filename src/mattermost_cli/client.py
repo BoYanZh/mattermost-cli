@@ -4,6 +4,7 @@ from urllib.parse import quote
 
 import httpx
 
+from . import __version__
 from .config import credentials, normalize_url
 from .errors import CLIError
 
@@ -17,7 +18,7 @@ class Client:
         if url is None:
             url, token = credentials()
         self.url = normalize_url(url)
-        headers = {'User-Agent': 'mattermost-local-cli/0.1'}
+        headers = {'User-Agent': f'mattermost-local-cli/{__version__}'}
         if token:
             headers['Authorization'] = f'Bearer {token}'
         self.http = httpx.Client(base_url=self.url + '/api/v4/', headers=headers,
@@ -95,6 +96,28 @@ class Client:
         if len(matches) != 1:
             raise CLIError('ambiguous_channel', 'Multiple channels match; use team/channel or an ID.')
         return matches[0]
+
+    def channel_unread(self, channel_id):
+        return self.get(f'users/{segment(self.me()["id"])}/channels/{segment(channel_id)}/unread')
+
+    def unread_posts(self, channel_id, limit):
+        user = segment(self.me()['id'])
+        channel = segment(channel_id)
+        member = self.get(f'channels/{channel}/members/{user}')
+        last_viewed = member.get('last_viewed_at')
+        if type(last_viewed) is not int or last_viewed <= 0:
+            raise CLIError('unread_boundary_unavailable',
+                           'Mattermost did not provide a usable channel read boundary.')
+        result = self.get(f'users/{user}/channels/{channel}/posts/unread',
+                          limit_before=0, limit_after=limit, skipFetchThreads='true')
+        # Some servers fall back to recent history if there is no unread anchor.
+        # Only consider ordered posts in this channel, strictly past the read boundary.
+        posts = result.get('posts') or {}
+        candidates = [posts[pid] for pid in dict.fromkeys(result.get('order') or [])
+                      if pid in posts and posts[pid].get('channel_id') == channel_id
+                      and posts[pid].get('create_at', 0) > last_viewed]
+        oldest_first = sorted(candidates, key=lambda post: (post['create_at'], post['id']))
+        return oldest_first[:limit][::-1]
 
     def posts(self, channel_id, limit=100):
         posts, seen, before = [], set(), None

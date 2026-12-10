@@ -53,6 +53,65 @@ def collection(*posts):
     return {'order': [p['id'] for p in posts], 'posts': {p['id']: p for p in posts}}
 
 
+def test_unread_lists_counts_without_fetching_messages(server, tmp_path):
+    routes, requests = server
+    routes['users/me/teams/team/channels'].extend([
+        {'id': 'read', 'team_id': 'team', 'name': 'read', 'type': 'O'},
+        {'id': 'direct', 'team_id': '', 'name': 'user__other', 'type': 'D'},
+    ])
+    routes['users/user/channels/channel/unread'] = {'msg_count': 4, 'mention_count': 1}
+    routes['users/user/channels/read/unread'] = {'msg_count': 0, 'mention_count': 0}
+    routes['users/user/channels/direct/unread'] = {'msg_count': 0, 'mention_count': 1}
+    results = call('unread', '--team', 'demo')['data']
+    assert [(row['ref'], row['unread_messages'], row['unread_mentions']) for row in results] == [
+        ('demo/general', 4, 1), ('direct', 0, 1),
+    ]
+    assert all(r.method == 'GET' and '/posts' not in r.url.path for r in requests)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_unread_posts_use_a_bounded_window_and_exclude_old_context(server, tmp_path):
+    routes, requests = server
+    routes['users/user/channels/channel/unread'] = {'msg_count': 4, 'mention_count': 1}
+    routes['channels/channel/members/user'] = {'last_viewed_at': 100}
+    first = dict(post('first'), create_at=101)
+    second = dict(post('second'), create_at=102)
+    later = dict(post('later'), create_at=103)
+    old_edit = post('old', updated=200)
+    payload = collection(old_edit, second, first, later)
+    payload['posts']['extra'] = dict(post('extra'), create_at=102)
+    routes['users/user/channels/channel/posts/unread'] = payload
+    result = call('unread', 'demo/general', '-n', '2')['data']
+    assert result['unread_messages'] == 4
+    assert result['count'] == 2
+    assert [p['id'] for p in result['messages']] == ['second', 'first']
+    assert result['limit_reached'] is True
+    [requested] = [r for r in requests if r.url.path.endswith('/posts/unread')]
+    assert requested.url.params['limit_before'] == '0'
+    assert requested.url.params['limit_after'] == '2'
+    assert all(r.method == 'GET' for r in requests)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_unread_with_no_read_boundary_does_not_fetch_recent_history(server):
+    routes, requests = server
+    routes['users/user/channels/channel/unread'] = {'msg_count': 2, 'mention_count': 0}
+    routes['channels/channel/members/user'] = {'last_viewed_at': 0}
+    result = call('unread', 'general', success=False)
+    assert result['error']['code'] == 'unread_boundary_unavailable'
+    assert all('/posts' not in r.url.path for r in requests)
+
+
+def test_unread_in_a_read_channel_returns_no_messages_without_fetching_posts(server):
+    routes, requests = server
+    routes['users/user/channels/channel/unread'] = {'msg_count': 0, 'mention_count': 0}
+    result = call('unread', 'general')['data']
+    assert result['count'] == 0
+    assert result['messages'] == []
+    assert result['limit_reached'] is False
+    assert all('/posts' not in r.url.path for r in requests)
+
+
 def test_delta_limit_does_not_advance_cursor(server):
     routes, requests = server
     routes['channels/channel/posts'] = collection(post())

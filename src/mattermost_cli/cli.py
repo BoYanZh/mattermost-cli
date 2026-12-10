@@ -8,6 +8,7 @@ from pathlib import Path
 import click
 import yaml
 
+from . import __version__
 from .client import Client
 from .config import active_cache, cache_path, remember_cache
 from .errors import CLIError
@@ -52,7 +53,7 @@ def output(fn):
 
 
 @click.group()
-@click.version_option('0.1.0')
+@click.version_option(__version__)
 def main():
     """Local-first Mattermost CLI. Start with mm auth --help."""
 
@@ -219,6 +220,46 @@ def channels(team):
     """List joined channels; use ref or ID in history/sync."""
     with Client() as client:
         return client.channels(team)
+
+
+def unread_counts(client, channel):
+    counts = client.channel_unread(channel['id'])
+    messages, mentions = counts.get('msg_count'), counts.get('mention_count')
+    if type(messages) is not int or type(mentions) is not int:
+        raise CLIError('api_error', 'Mattermost did not return valid channel unread counts.')
+    return {
+        'channel_id': channel['id'],
+        'ref': channel.get('ref', channel['id']),
+        'display_name': channel.get('display_name') or channel['name'],
+        'type': channel.get('type'),
+        'unread_messages': messages,
+        'unread_mentions': mentions,
+    }
+
+
+def has_unread(row):
+    return row['unread_messages'] > 0 or row['unread_mentions'] > 0
+
+
+@main.command()
+@click.argument('channel', required=False)
+@click.option('--team', help='Limit team channels to a joined team; DMs are not team-scoped.')
+@click.option('-n', '--limit', type=click.IntRange(1, 200),
+              help='Max posts with CHANNEL (default: 20).')
+@output
+def unread(channel, team, limit):
+    """List unread counts or read one channel's unread window without marking it read."""
+    if channel is None and limit is not None:
+        raise CLIError('invalid_options', '--limit requires a CHANNEL.')
+    with Client() as client:
+        if channel is None:
+            results = (unread_counts(client, item) for item in client.channels(team))
+            return [row for row in results if has_unread(row)]
+        limit = limit or 20
+        row = unread_counts(client, client.resolve(channel, team))
+        messages = client.unread_posts(row['channel_id'], limit) if has_unread(row) else []
+        return {**row, 'count': len(messages), 'limit_reached': len(messages) == limit,
+                'messages': messages}
 
 
 @main.command()

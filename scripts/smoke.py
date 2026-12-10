@@ -38,8 +38,12 @@ def main():
                 '/mm/api/v4/users/me/teams': [{'id': 't', 'name': 'demo'}],
                 '/mm/api/v4/users/me/teams/t/channels': [
                     {'id': 'c', 'team_id': 't', 'type': 'O', 'name': 'general'}],
+                '/mm/api/v4/users/smoke-user/channels/c/unread': {
+                    'msg_count': 1, 'mention_count': 0},
+                '/mm/api/v4/channels/c/members/smoke-user': {'last_viewed_at': 900},
             }
-            if path.path == '/mm/api/v4/channels/c/posts':
+            if path.path in ('/mm/api/v4/channels/c/posts',
+                             '/mm/api/v4/users/smoke-user/channels/c/posts/unread'):
                 params = parse_qs(path.query)
                 posts = [] if 'before' in params else [{
                     'id': 'p', 'channel_id': 'c', 'user_id': 'smoke-user',
@@ -82,6 +86,9 @@ def main():
             assert run('status')['authenticated'] is True
             assert run('whoami')['user']['id'] == 'smoke-user'
             assert run('channels')[0]['ref'] == 'demo/general'
+            assert run('unread')[0]['unread_messages'] == 1
+            assert run('unread', 'demo/general', '-n', '5')['messages'][0]['id'] == 'p'
+            assert not list(Path(directory).iterdir()), 'Unread must not create local cache files.'
             assert run('history', 'general', '-n', '10')['count'] == 1
             assert run('sync', 'general')['mode'] == 'incremental'
             # Remove credentials entirely: subsequent commands must work offline.

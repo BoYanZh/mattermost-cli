@@ -12,8 +12,8 @@ uv tool install .
 mm --version
 mm --help
 
-# 更新本地安装
-uv tool upgrade mattermost-local-cli --reinstall
+# 从新版源码更新本地安装
+uv tool install --reinstall .
 ```
 
 也可以 `pipx install .` 或 `pip install .`。如果已安装其他提供 `mm` 的工具，请在独立虚拟环境安装，不要强制覆盖。包名是 `mattermost-local-cli`，不同于 PyPI 上已有的 `mattermost-cli`。
@@ -79,7 +79,10 @@ mm today -n 50 --yaml
 mm stats --yaml
 mm cache-info --yaml
 
-# 在线查询，不写入缓存
+# 在线查询，不写入缓存，也不标记已读
+mm unread --yaml
+mm unread --team demo --yaml
+mm unread demo/town-square -n 20 --yaml
 mm thread POST_ID -n 100 --yaml
 mm remote-search "in:town-square keyword" --team demo -n 20 --yaml
 
@@ -99,6 +102,13 @@ mm purge demo/town-square --yes
 别名：`login` = `auth`、`messages` = `history`、`chats` = `channels`、`sync-all` = `refresh`。
 
 同名频道跨团队会报歧义，不进行可能错误的模糊选择；使用 `team/channel`、`--team` 或频道 ID。私聊使用 `channels` 输出的频道 ID，不会为了查历史创建新私聊。
+
+## 未读消息
+
+- `mm unread` 仅列出有未读或未读提及的频道，不请求正文。范围与 `mm channels` 相同：已加入团队返回的频道和私聊/群聊，按频道 ID 去重。`--team` 限定团队频道，私聊/群聊不归属团队。私聊正文用频道 ID 查询。
+- `mm unread CHANNEL -n 20` 读取单个频道的未读窗口，默认 20 条、最多 200 条。窗口从最早的未读位置开始，返回的这批按时间从新到旧排列。`count` 是实际返回条数；`limit_reached: true` 表示已到本次上限，不代表读完。
+- `unread_messages`、`unread_mentions` 是服务器计数，可能受静音或「仅提及」设置影响。正文基于频道已读位置，不等同于折叠线程的单独未读状态，也不是仅提及列表；计数和正文条数不保证一致。缺少可靠的频道已读位置时，命令报错，不用最近历史冒充未读。
+- 两种模式都不标记已读、不写本地消息缓存。其他客户端可能在查询期间改变未读状态，结果不是原子快照。
 
 ## 同步与缓存的准确边界
 
